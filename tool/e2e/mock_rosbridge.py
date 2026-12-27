@@ -270,16 +270,20 @@ def fake_msg(topic, k):
     return {}
 
 
-async def stream(ws, topic):
+async def stream(ws, topic, throttle_ms=0):
     hz = RATE_HZ.get(topic, 10)
     if hz <= 0:
         return
     k = 0
+    last = 0.0
     while True:
-        if not paused and not silent:
+        # Like rosbridge: messages within throttle_rate ms are dropped
+        due = (time.monotonic() - last) * 1000 >= throttle_ms - 1
+        if not paused and not silent and due:
+            last = time.monotonic()
             await ws.send(json.dumps({"op": "publish", "topic": topic, "msg": fake_msg(topic, k)},
                                      allow_nan=False))
-            k += 1
+        k += 1
         await asyncio.sleep(1 / hz)
 
 
@@ -317,7 +321,7 @@ async def handler(ws):
                 await ws.send(json.dumps({"op": "service_response", "id": m["id"],
                                           "service": svc, "values": vals, "result": True}))
             elif op == "subscribe" and m["topic"] not in streams:
-                streams[m["topic"]] = asyncio.create_task(stream(ws, m["topic"]))
+                streams[m["topic"]] = asyncio.create_task(stream(ws, m["topic"], m.get("throttle_rate", 0)))
             elif op == "unsubscribe" and m["topic"] in streams:
                 streams.pop(m["topic"]).cancel()
     except websockets.ConnectionClosed:

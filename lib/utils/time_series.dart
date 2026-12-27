@@ -14,9 +14,13 @@ double nowSeconds() => _clock.elapsedMicroseconds / 1e6;
 
 /// Rolling buffer that keeps only the last [maxAge] seconds of samples.
 class TimeSeries {
-  TimeSeries({this.maxAge = 30});
+  TimeSeries({this.maxAge = 30, this.minInterval = 0});
 
   final double maxAge;
+
+  /// Samples closer together than this (s) are skipped, to bound memory when
+  /// many series are recorded at once.
+  final double minInterval;
   final List<Sample> samples = [];
 
   bool get isEmpty => samples.isEmpty;
@@ -25,6 +29,7 @@ class TimeSeries {
   void add(double v, [double? t]) {
     if (!v.isFinite) return;
     t ??= nowSeconds();
+    if (minInterval > 0 && samples.isNotEmpty && t - samples.last.t < minInterval) return;
     samples.add(Sample(t, v));
     final cutoff = t - maxAge;
     var drop = 0;
@@ -47,6 +52,36 @@ class TimeSeries {
     }
     return lo.isFinite ? (lo, hi) : null;
   }
+}
+
+/// At most ~2 points per pixel column: each column keeps its min and max, so
+/// peaks stay visible while fast topics (100+ Hz) stay cheap to draw.
+List<Sample> decimate(List<Sample> pts, double t0, double window, int columns) {
+  if (columns <= 0 || pts.length <= columns * 2) return pts;
+  final out = <Sample>[];
+  var col = -1 << 30;
+  late Sample lo, hi;
+  void flush() {
+    if (identical(lo, hi)) {
+      out.add(lo);
+    } else {
+      out.addAll(lo.t <= hi.t ? [lo, hi] : [hi, lo]);
+    }
+  }
+
+  for (final p in pts) {
+    final c = ((p.t - t0) / window * columns).floor();
+    if (c != col) {
+      if (out.isNotEmpty || col != -1 << 30) flush();
+      col = c;
+      lo = hi = p;
+    } else {
+      if (p.v < lo.v) lo = p;
+      if (p.v > hi.v) hi = p;
+    }
+  }
+  flush();
+  return out;
 }
 
 /// "Nice" axis ticks (steps of 1, 2, 2.5 or 5 × 10^k) covering [lo, hi].

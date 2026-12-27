@@ -100,4 +100,20 @@ void main() {
     expect(delivered, 3, reason: 'three stops once the link is back');
     expect(t.isActive, isFalse);
   });
+
+  testWidgets('losing app focus while driving stops the robot', (tester) async {
+    await pumpPad(tester);
+    final g = await tester.startGesture(tester.getCenter(pad()));
+    await g.moveBy(const Offset(0, -100));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(sent.last.$1, greaterThan(0));
+    sent.clear();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump(const Duration(seconds: 1));
+    expect(sent.length, 3);
+    expect(sent.every((c) => c == (0.0, 0.0)), isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await g.up();
+    await tester.pump(const Duration(seconds: 1));
+  });
 }

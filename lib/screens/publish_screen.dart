@@ -21,6 +21,7 @@ class PublishScreen extends StatefulWidget {
 
 class _PublishScreenState extends State<PublishScreen> {
   late final RosbridgeService _service;
+  late final AppLifecycleListener _lifecycle;
   late final TextEditingController _controller;
   late final bool _isTwist =
       const {'geometry_msgs/Twist', 'geometry_msgs/TwistStamped'}.contains(baseType(widget.type));
@@ -47,10 +48,15 @@ class _PublishScreenState extends State<PublishScreen> {
     _controller = TextEditingController(text: _template);
     _controller.addListener(_validate);
     _loadTemplate();
+    // Never keep commanding a robot from the background
+    _lifecycle = AppLifecycleListener(onHide: () {
+      if (_isRepeating) _toggleRepeat(false);
+    });
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _timer?.cancel();
     // Let the joystick's final stop messages go out before unadvertising
     final service = _service;

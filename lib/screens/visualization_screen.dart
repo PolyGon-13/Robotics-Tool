@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/connection_provider.dart';
+import '../services/rosbridge_service.dart' show RosbridgeService;
 import '../utils/rate_meter.dart';
 import '../widgets/raw_json_tree_widget.dart';
 import '../widgets/visualizations/visualizer_registry.dart';
@@ -31,6 +32,8 @@ class _VisualizationScreenState extends State<VisualizationScreen> {
   late final ConnectionProvider _conn;
   final RateMeter _rate = RateMeter();
   Timer? _ticker;
+  Timer? _repaint;
+  late final AppLifecycleListener _lifecycle;
 
   Map<String, dynamic>? _latestMsg;
   bool _paused = false;
@@ -41,26 +44,51 @@ class _VisualizationScreenState extends State<VisualizationScreen> {
   void initState() {
     super.initState();
     _conn = context.read<ConnectionProvider>();
-    _sub = _conn.service.subscribe(widget.topic, widget.type).listen(_onMsg);
+    _subscribe();
+    // No data (radio, CPU, battery) while the app is not visible
+    _lifecycle = AppLifecycleListener(onHide: _unsubscribe, onShow: _subscribe);
     // Refresh rate / "no data" status even when no messages arrive.
     _ticker = Timer.periodic(const Duration(milliseconds: 500), (_) {
       if (mounted) setState(() {});
     });
   }
 
+  void _subscribe() =>
+      _sub ??= _conn.service.subscribe(widget.topic, widget.type).listen(_onMsg);
+
+  void _unsubscribe() {
+    if (_sub == null) return;
+    _sub!.cancel();
+    _sub = null;
+    _conn.service.unsubscribe(widget.topic);
+  }
+
+  /// Visualizers process every message; the screen redraws at a bounded rate
+  /// (10 fps, 5 fps for JSON text) however fast the topic is. Camera frames,
+  /// already limited by rosbridge, are shown as they arrive.
   void _onMsg(Map<String, dynamic> msg) {
     _rate.tick();
     if (_paused) return;
+    final first = _latestMsg == null;
     _feed.add(msg);
-    setState(() => _latestMsg = msg);
+    _latestMsg = msg;
+    if (first || (!_showRaw && RosbridgeService.throttleFor(widget.type) > 0)) {
+      setState(() {});
+      return;
+    }
+    _repaint ??= Timer(Duration(milliseconds: _showRaw ? 200 : 100), () {
+      _repaint = null;
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
     _ticker?.cancel();
+    _repaint?.cancel();
+    _lifecycle.dispose();
+    _unsubscribe();
     _feed.close();
-    _sub?.cancel();
-    _conn.service.unsubscribe(widget.topic);
     super.dispose();
   }
 
@@ -98,6 +126,7 @@ class _VisualizationScreenState extends State<VisualizationScreen> {
           preferredSize: const Size.fromHeight(30),
           child: _StatusStrip(
             rate: _rate,
+            limited: RosbridgeService.throttleFor(widget.type) > 0,
             paused: _paused,
             connected: context.watch<ConnectionProvider>().isConnected,
             waitingFor: DateTime.now().difference(_openedAt),
@@ -116,11 +145,11 @@ class _VisualizationScreenState extends State<VisualizationScreen> {
         waited: DateTime.now().difference(_openedAt),
       );
     }
-    final raw = SingleChildScrollView(
-      padding: const EdgeInsets.all(12),
-      child: RawJsonTreeWidget(data: msg),
-    );
-    if (!hasVisualizer(widget.type)) return raw;
+    Widget raw() => SingleChildScrollView(
+          padding: const EdgeInsets.all(12),
+          child: RawJsonTreeWidget(data: msg),
+        );
+    if (!hasVisualizer(widget.type)) return raw();
     // Keep the visualizer mounted while raw JSON is shown so its history
     // (charts, trajectory) keeps recording.
     return IndexedStack(
@@ -128,7 +157,7 @@ class _VisualizationScreenState extends State<VisualizationScreen> {
       sizing: StackFit.expand,
       children: [
         MsgFeed(stream: _feed.stream, child: buildVisualizer(widget.type, widget.topic, msg)),
-        _showRaw ? raw : const SizedBox.shrink(),
+        _showRaw ? raw() : const SizedBox.shrink(),
       ],
     );
   }
@@ -138,12 +167,14 @@ class _VisualizationScreenState extends State<VisualizationScreen> {
 
 class _StatusStrip extends StatelessWidget {
   final RateMeter rate;
+  final bool limited; // rosbridge throttles this type to 10 Hz
   final bool paused;
   final bool connected;
   final Duration waitingFor;
 
   const _StatusStrip({
     required this.rate,
+    required this.limited,
     required this.paused,
     required this.connected,
     required this.waitingFor,
@@ -161,7 +192,7 @@ class _StatusStrip extends StatelessWidget {
       _ when rate.isStale(now) => (Icons.warning_amber_rounded, Colors.orange.shade800,
           'No data for ${_secs(rate.sinceLast(now)!)}'),
       _ => (Icons.circle, Colors.green.shade600,
-          '${rate.rate(now).toStringAsFixed(1)} Hz'),
+          '${rate.rate(now).toStringAsFixed(1)} Hz${limited ? ' (max 10)' : ''}'),
     };
 
     return Container(

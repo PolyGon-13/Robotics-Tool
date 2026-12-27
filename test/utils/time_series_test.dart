@@ -104,4 +104,23 @@ void main() {
     expect(fmtTick(0.2, 0.2), '0.2');
     expect(fmtTick(1e-12, 0.1), '0');
   });
+
+  test('decimate bounds the points but keeps peaks', () {
+    final pts = [for (var i = 0; i < 10000; i++) Sample(i / 500, i == 4321 ? 99 : (i % 7).toDouble())];
+    final d = decimate(pts, 0, 20, 300);
+    expect(d.length, lessThanOrEqualTo(602));
+    expect(d.map((p) => p.v), contains(99));
+    for (var i = 1; i < d.length; i++) {
+      expect(d[i].t, greaterThanOrEqualTo(d[i - 1].t));
+    }
+    expect(decimate(pts.sublist(0, 50), 0, 20, 300).length, 50, reason: 'short series are untouched');
+  });
+
+  test('minInterval skips samples that are too close', () {
+    final ts = TimeSeries(minInterval: 0.02);
+    for (var i = 0; i < 1000; i++) {
+      ts.add(1, i / 1000);
+    }
+    expect(ts.samples.length, inInclusiveRange(45, 51));
+  });
 }

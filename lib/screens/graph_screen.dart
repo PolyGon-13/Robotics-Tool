@@ -6,6 +6,7 @@ import '../models/ros_node.dart';
 import '../models/ros_topic.dart';
 import '../providers/connection_provider.dart';
 import '../providers/topic_provider.dart';
+import '../utils/async_pool.dart';
 import '../widgets/settings_button.dart';
 import '../widgets/topic_action_bottom_sheet.dart';
 
@@ -120,10 +121,16 @@ class _GraphScreenState extends State<GraphScreen> {
       final topicNames = topicsResult.topics
           .where((t) => !systemTopics.contains(t))
           .toList();
+      final typeOf = {
+        for (var i = 0; i < topicsResult.topics.length && i < topicsResult.types.length; i++)
+          topicsResult.topics[i]: topicsResult.types[i],
+      };
 
       final pubsByTopic = <String, List<String>>{};
       final subsByTopic = <String, List<String>>{};
-      await Future.wait(topicNames.map((t) async {
+      // rosapi answers one call at a time: a burst of hundreds would time out
+      // and silently lose edges
+      await forEachLimited(topicNames, 6, (t) async {
         try {
           pubsByTopic[t] = await service.getPublishers(t);
         } catch (_) {
@@ -134,7 +141,7 @@ class _GraphScreenState extends State<GraphScreen> {
         } catch (_) {
           subsByTopic[t] = [];
         }
-      }));
+      });
 
       final nodePublishes = <String, Set<String>>{};
       final nodeSubscribes = <String, Set<String>>{};
@@ -163,15 +170,9 @@ class _GraphScreenState extends State<GraphScreen> {
               ))
           .toList();
 
-      final rosTopics = <RosTopic>[];
-      for (var i = 0; i < topicNames.length; i++) {
-        rosTopics.add(RosTopic(
-          name: topicNames[i],
-          type: i < topicsResult.types.length
-              ? topicsResult.types[i]
-              : 'unknown',
-        ));
-      }
+      final rosTopics = [
+        for (final t in topicNames) RosTopic(name: t, type: typeOf[t] ?? 'unknown'),
+      ];
 
       if (!mounted || token != _loadToken) return;
       setState(() {
@@ -561,7 +562,7 @@ class _GraphScreenState extends State<GraphScreen> {
     final highlighted = context.watch<TopicProvider>().highlightedTopic;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Node Graph'),
+        title: const Text('Graph'),
         bottom: highlighted == null
             ? null
             : PreferredSize(

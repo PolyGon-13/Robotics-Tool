@@ -19,7 +19,7 @@ Check on a ROS2 robot from your phone, without opening a laptop. Robotics Tool c
 ### Topic Monitor
 - Topics are sorted and searchable by name or type, with filters by message family. System topics (`/rosout`, `/parameter_events`) are hidden until you ask for them.
 - Tap a topic to open its live view. Use **⋮** to publish, show it in the graph, or copy its name.
-- Every live view shows the **current rate** (Hz, measured over the last few seconds) and warns **"No data for N s"** when a publisher stops.
+- Every live view shows the topic's **real rate** (Hz, measured over the last few seconds; camera and other heavy topics are limited to 10 Hz to save bandwidth) and warns **"No data for N s"** when a publisher stops.
 - A **Raw** toggle shows the message as a JSON tree. Pause freezes the view while the rate keeps being measured.
 
 ### Live visualizations
@@ -104,7 +104,9 @@ Release AAB (for Play Store):
 flutter build appbundle --release
 ```
 
-Every push is built by GitHub Actions (analyze, tests, debug APK). The APK can be downloaded from the run's **Artifacts** section and installed on a phone for testing.
+The steps for a store update are in [docs/RELEASE.md](docs/RELEASE.md).
+
+Every push is built by GitHub Actions (analyze, tests, debug APK, release bundle check). The APK can be downloaded from the run's **Artifacts** section and installed on a phone for testing.
 
 ---
 

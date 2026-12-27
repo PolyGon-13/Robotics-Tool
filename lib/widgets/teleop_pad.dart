@@ -22,7 +22,7 @@ Timer sendStopReliably(CommandSender send) {
 /// Virtual joystick for driving a robot with Twist messages.
 ///
 /// Commands are sent at [rateHz] only while a finger is on the stick.
-/// Releasing, pressing STOP, or leaving the screen sends zero velocity
+/// Releasing, pressing STOP, or leaving the screen or app sends zero velocity
 /// several times, so one lost message cannot leave the robot moving.
 class TeleopPad extends StatefulWidget {
   final CommandSender send;
@@ -42,6 +42,17 @@ class _TeleopPadState extends State<TeleopPad> {
   bool _lastSendFailed = false;
   Timer? _timer;
   final List<Timer> _stopTimers = [];
+  // Home button, incoming call, notification shade: the release event may
+  // never arrive, so stop as soon as the app loses focus
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onInactive: () {
+      if (_active) _stop();
+    });
+  }
 
   // `+ 0.0` turns -0.0 into 0.0 so the readout never shows "-0.00"
   double get _linear => -_knob.dy * _maxLinear + 0.0;
@@ -87,6 +98,7 @@ class _TeleopPadState extends State<TeleopPad> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _timer?.cancel();
     // Pending repeated stops are left to fire: [send] must not depend on
     // this widget's context.

@@ -205,8 +205,9 @@ class _ChartPainter extends CustomPainter {
     for (final s in series) {
       final pts = s.data.samples.where((p) => p.t >= t0 - 1).toList();
       if (pts.isEmpty) continue;
-      final path = Path()..moveTo(sx(pts.first.t), sy(pts.first.v));
-      for (final p in pts.skip(1)) {
+      final line = decimate(pts, t0, window, plot.width.round());
+      final path = Path()..moveTo(sx(line.first.t), sy(line.first.v));
+      for (final p in line.skip(1)) {
         path.lineTo(sx(p.t), sy(p.v));
       }
       final paint = Paint()

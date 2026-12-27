@@ -32,6 +32,20 @@ class SceneGeometry {
 
   int get triangleCount => colors.length;
 
+  // Scratch buffers for painting, reused by every frame (about 70 bytes per
+  // triangle, i.e. 10 MB per frame for a 150k-triangle robot otherwise)
+  late final Float32List _pos = Float32List(triangleCount * 6);
+  late final Float32List _outPos = Float32List(triangleCount * 6);
+  late final Int32List _outCol = Int32List(triangleCount * 3);
+  late final Float32List _depth = Float32List(triangleCount);
+  late final Uint8List _back = Uint8List(triangleCount);
+  late final Int32List _key = Int32List(triangleCount);
+  late final Int32List _order = Int32List(triangleCount);
+
+  // Winding depends only on the mesh, not its pose: moving a joint rebuilds
+  // the scene but need not analyze every mesh again
+  static final Expando<int> _windings = Expando();
+
   factory SceneGeometry.build(List<ScenePart> parts) {
     var n = 0;
     for (final p in parts) {
@@ -49,7 +63,7 @@ class SceneGeometry {
       final m = p.transform;
       final src = p.tris;
       final argb = p.color.toARGB32();
-      final orient = _windingOf(src) * (_det3(m) < 0 ? -1 : 1);
+      final orient = (_windings[src] ??= _windingOf(src)) * (_det3(m) < 0 ? -1 : 1);
       final first = t;
       for (var i = 0; i + 8 < src.length; i += 9, t++) {
         for (var v = 0; v < 3; v++) {
@@ -221,8 +235,8 @@ class SceneViewState extends State<SceneView> {
         });
       },
       onDoubleTap: resetView,
-      child: ClipRect(
-        child: CustomPaint(
+      child: RepaintBoundary(
+        child: ClipRect(child: CustomPaint(
           size: Size.infinite,
           painter: _ScenePainter(
             g: widget.geometry,
@@ -235,7 +249,7 @@ class SceneViewState extends State<SceneView> {
             background: dark ? const Color(0xFF1B1D21) : const Color(0xFFE9ECF0),
             gridColor: dark ? const Color(0xFF3A3F47) : const Color(0xFFC3C9D2),
           ),
-        ),
+        )),
       ),
     );
   }
@@ -300,9 +314,9 @@ class _ScenePainter extends CustomPainter {
 
     final n = g.triangleCount;
     if (n == 0) return;
-    final pos = Float32List(n * 6);
-    final dep = Float32List(n);
-    final back = Uint8List(n);
+    final pos = g._pos;
+    final dep = g._depth;
+    final back = g._back..fillRange(0, n, 0);
     final nrm = g.normals;
     final orient = g.orientation;
     double dMin = double.infinity, dMax = double.negativeInfinity;
@@ -332,7 +346,7 @@ class _ScenePainter extends CustomPainter {
     // Painter's algorithm with a counting sort on quantized depth: far first
     const buckets = 4096; // per group: back faces, then front faces
     final span = dMax - dMin;
-    final key = Int32List(n);
+    final key = g._key;
     final count = Int32List(2 * buckets + 1);
     for (var i = 0; i < n; i++) {
       var k = depthBucket(dep[i], dMax, span, buckets);
@@ -343,15 +357,15 @@ class _ScenePainter extends CustomPainter {
     for (var b = 0; b < 2 * buckets; b++) {
       count[b + 1] += count[b];
     }
-    final order = Int32List(n);
+    final order = g._order;
     for (var i = 0; i < n; i++) {
       order[count[key[i]]++] = i;
     }
 
     // Two-sided headlight shading from the upper left of the camera
     const lx = -0.35, ly = -0.75, lz = 0.55; // in rotated frame
-    final outPos = Float32List(n * 6);
-    final outCol = Int32List(n * 3);
+    final outPos = g._outPos;
+    final outCol = g._outCol;
     for (var j = 0; j < n; j++) {
       final i = order[j];
       final nx = nrm[i * 3], ny = nrm[i * 3 + 1], nz = nrm[i * 3 + 2];
@@ -371,11 +385,9 @@ class _ScenePainter extends CustomPainter {
       }
       outCol[j * 3] = outCol[j * 3 + 1] = outCol[j * 3 + 2] = argb;
     }
-    canvas.drawVertices(
-      ui.Vertices.raw(ui.VertexMode.triangles, outPos, colors: outCol),
-      BlendMode.dst,
-      Paint(),
-    );
+    final vertices = ui.Vertices.raw(ui.VertexMode.triangles, outPos, colors: outCol);
+    canvas.drawVertices(vertices, BlendMode.dst, Paint());
+    vertices.dispose(); // free native memory now instead of at some later GC
 
     _axes(canvas, size);
   }

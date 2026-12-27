@@ -212,4 +212,28 @@ void main() {
     await until(() => service.status == ConnectionStatus.connected,
         timeout: const Duration(seconds: 8));
   });
+
+  test('only bandwidth-heavy topics are throttled', () async {
+    await service.connect('127.0.0.1', server.port);
+    service.subscribe('/imu', 'sensor_msgs/msg/Imu').listen((_) {});
+    service.subscribe('/cam', 'sensor_msgs/msg/Image').listen((_) {});
+    await until(() => server.ops('subscribe').length == 2);
+    final byTopic = {for (final m in server.ops('subscribe')) m['topic']: m};
+    expect(byTopic['/imu']!['throttle_rate'], 0, reason: 'the shown Hz must be the real rate');
+    expect(byTopic['/cam']!['throttle_rate'], 100);
+    expect(byTopic['/cam']!['queue_length'], 1);
+  });
+
+  test('large messages are decoded in the background and end with the newest', () async {
+    await service.connect('127.0.0.1', server.port);
+    final got = <int>[];
+    service.subscribe('/cam', 'sensor_msgs/msg/Image').listen((m) => got.add(m['seq'] as int));
+    await until(() => server.ops('subscribe').isNotEmpty);
+    final blob = 'A' * (RosbridgeService.largeMessage + 10);
+    for (var i = 0; i < 10; i++) {
+      server.publish('/cam', {'seq': i, 'data': blob});
+    }
+    await until(() => got.isNotEmpty && got.last == 9);
+    expect(got, orderedEquals([...got]..sort()), reason: 'frames never go back in time');
+  });
 }

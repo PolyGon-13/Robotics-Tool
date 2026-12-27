@@ -1,11 +1,23 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../utils/msg_template.dart';
+import '../utils/ros_msg.dart';
 
 enum ConnectionStatus { disconnected, connecting, connected, failed }
+
+/// Runs in a background isolate for large messages; null if not a JSON object.
+Map<String, dynamic>? _decodeJson(String raw) {
+  try {
+    final v = jsonDecode(raw);
+    return v is Map<String, dynamic> ? v : null;
+  } catch (_) {
+    return null;
+  }
+}
 
 typedef OnStatusChange = void Function(ConnectionStatus status);
 
@@ -136,15 +148,51 @@ class RosbridgeService {
     _scheduleReconnect();
   }
 
+  /// Messages longer than this (camera frames, maps) are parsed off the UI
+  /// thread.
+  static const int largeMessage = 128 * 1024;
+  bool _decodingLarge = false;
+  String? _pendingLarge;
+
   void _handleMessage(dynamic raw) {
     _lastRx = DateTime.now();
-    Map<String, dynamic> msg;
-    try {
-      msg = jsonDecode(raw as String) as Map<String, dynamic>;
-    } catch (_) {
+    if (raw is! String) return;
+    if (raw.length < largeMessage) {
+      final msg = _decodeJson(raw);
+      if (msg != null) _dispatch(msg);
       return;
     }
+    final head = raw.substring(0, 200);
+    if (!head.contains('"publish"')) {
+      _decodeLarge(raw); // service responses are never dropped
+    } else if (_decodingLarge) {
+      _pendingLarge = raw; // keep only the newest frame, so views do not lag
+    } else {
+      _decodeLargeStream(raw);
+    }
+  }
 
+  Future<void> _decodeLarge(String raw) async {
+    final gen = _connectGeneration;
+    final msg = await compute(_decodeJson, raw);
+    if (msg != null && gen == _connectGeneration) _dispatch(msg);
+  }
+
+  Future<void> _decodeLargeStream(String raw) async {
+    _decodingLarge = true;
+    try {
+      String? next = raw;
+      while (next != null) {
+        _pendingLarge = null;
+        await _decodeLarge(next);
+        next = _pendingLarge;
+      }
+    } finally {
+      _decodingLarge = false;
+    }
+  }
+
+  void _dispatch(Map<String, dynamic> msg) {
     final op = msg['op'] as String?;
 
     if (op == 'service_response') {
@@ -260,11 +308,20 @@ class RosbridgeService {
 
   // ─── Topic Subscriptions ───────────────────────────────────────────────────
 
-  Stream<Map<String, dynamic>> subscribe(
-    String topic,
-    String type, {
-    int throttleRate = 100,
-  }) {
+  static const _heavyTypes = {
+    'sensor_msgs/Image', 'sensor_msgs/CompressedImage',
+    'sensor_msgs/PointCloud', 'sensor_msgs/PointCloud2',
+    'stereo_msgs/DisparityImage',
+    'nav_msgs/OccupancyGrid', 'visualization_msgs/MarkerArray',
+  };
+
+  /// Minimum ms between messages asked of rosbridge. Only bandwidth-heavy
+  /// types are limited: throttling everything would hide a topic's real rate
+  /// and drop messages when several nodes share a topic (e.g. /tf).
+  static int throttleFor(String type) => _heavyTypes.contains(baseType(type)) ? 100 : 0;
+
+  Stream<Map<String, dynamic>> subscribe(String topic, String type) {
+    final throttleRate = throttleFor(type);
     _subscribeRefs[topic] = (_subscribeRefs[topic] ?? 0) + 1;
     if (!_topicControllers.containsKey(topic)) {
       _topicControllers[topic] = StreamController<Map<String, dynamic>>.broadcast();
@@ -274,6 +331,8 @@ class RosbridgeService {
         'topic': topic,
         'type': type,
         'throttle_rate': throttleRate,
+        // Send only the newest frame when the link cannot keep up
+        if (throttleRate > 0) 'queue_length': 1,
       };
       _subscribePayloads[topic] = payload;
       _channel?.sink.add(jsonEncode(payload));

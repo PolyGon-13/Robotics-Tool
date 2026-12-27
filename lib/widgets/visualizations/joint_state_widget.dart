@@ -11,7 +11,8 @@ class _Joint {
   final String name;
   double? pos, vel, eff;
   double lo = double.infinity, hi = double.negativeInfinity;
-  final posHist = TimeSeries(), velHist = TimeSeries();
+  // 50 Hz is plenty for a chart; robots with 30 joints publish at 100-500 Hz
+  final posHist = TimeSeries(minInterval: 0.019), velHist = TimeSeries(minInterval: 0.019);
   _Joint(this.name);
 }
 

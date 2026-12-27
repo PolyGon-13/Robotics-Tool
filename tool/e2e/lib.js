@@ -8,8 +8,8 @@ const ROS_PORT = Number(process.env.ROS_PORT || 9090);
 async function launch({ dark = false } = {}) {
   const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   const page = await browser.newPage({
-    viewport: { width: Number(process.env.VIEW_W || 412), height: 860 },   // Android phone (dp); VIEW_W=360 for small phones
-    deviceScaleFactor: 1,
+    viewport: { width: Number(process.env.VIEW_W || 412), height: Number(process.env.VIEW_H || 860) },   // Android phone (dp); VIEW_W=360 for small phones
+    deviceScaleFactor: Number(process.env.SCALE || 1),   // 2.625 with VIEW_W=411 for store screenshots
     locale: 'en-US',                          // headless Chromium has no locale otherwise
     colorScheme: dark ? 'dark' : 'light',
   });

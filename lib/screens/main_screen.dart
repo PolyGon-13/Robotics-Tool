@@ -26,10 +26,14 @@ class _MainScreenState extends State<MainScreen> {
     NavigationDestination(icon: Icon(Icons.account_tree), label: 'Graph'),
   ];
 
-  static const _screens = [
-    TopicListScreen(),
-    GraphScreen(),
-  ];
+  // The graph asks rosapi about every topic, so it is only built (and
+  // loaded) once its tab is opened
+  bool _graphOpened = false;
+
+  void _select(int i) => setState(() {
+        _currentIndex = i;
+        if (i == 1) _graphOpened = true;
+      });
 
   @override
   void initState() {
@@ -56,7 +60,7 @@ class _MainScreenState extends State<MainScreen> {
     final req = _topicProvider!.graphFocusRequest;
     if (req != _seenGraphRequest && mounted) {
       _seenGraphRequest = req;
-      setState(() => _currentIndex = 1);
+      _select(1);
     }
   }
 
@@ -118,7 +122,10 @@ class _MainScreenState extends State<MainScreen> {
       child: Scaffold(
         body: IndexedStack(
           index: _currentIndex,
-          children: _screens,
+          children: [
+            const TopicListScreen(),
+            _graphOpened ? const GraphScreen() : const SizedBox.shrink(),
+          ],
         ),
         bottomNavigationBar: Column(
           mainAxisSize: MainAxisSize.min,
@@ -126,7 +133,7 @@ class _MainScreenState extends State<MainScreen> {
             const _ReconnectBanner(),
             NavigationBar(
               selectedIndex: _currentIndex,
-              onDestinationSelected: (i) => setState(() => _currentIndex = i),
+              onDestinationSelected: _select,
               destinations: _tabs,
             ),
           ],
