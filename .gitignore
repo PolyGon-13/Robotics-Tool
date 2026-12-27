@@ -53,3 +53,14 @@ android/key.properties
 *.keystore
 
 pubspec.lock
+# Non-Android platforms (removed; keep them from being re-committed)
+/linux/
+/ios/
+/macos/
+/web/
+/windows/
+
+# E2E screenshots (tool/e2e)
+e2e-shots/
+e2e-fail-*.png
+mock.log
